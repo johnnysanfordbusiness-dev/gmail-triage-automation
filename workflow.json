@@ -1,0 +1,271 @@
+{
+  "name": "Sanford's Performance - Gmail Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "in:inbox -in:chats"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "id": "1a8f3b2e-1111-4a2c-9b3d-000000000001",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -160,
+        0
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_OAUTH2_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-1.5-pro",
+        "options": {}
+      },
+      "id": "1a8f3b2e-1111-4a2c-9b3d-000000000002",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        160,
+        220
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GEMINI_API_CREDENTIAL_ID",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Subject: {{$json.subject}}\nFrom: {{$json.from}}\nDate: {{$json.date}}\n\nBody:\n{{$json.text || $json.snippet}}",
+        "options": {
+          "systemPromptTemplate": "You are an assistant for Sanford's Performance. Analyze incoming emails. Score importance 1-5. If >= 4, draft a professional, performance-oriented, customer-focused response. Output only JSON: { importance: number, summary: string, draft_body: string }"
+        }
+      },
+      "id": "1a8f3b2e-1111-4a2c-9b3d-000000000003",
+      "name": "Analyze Email with Gemini",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst raw = (item.text ?? item.output ?? '').toString().trim();\nconst cleaned = raw.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();\n\nlet parsed;\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (error) {\n  parsed = { importance: 1, summary: 'Failed to parse Gemini output', draft_body: '' };\n}\n\nconst trigger = $('Gmail Trigger').first().json;\n\nreturn [{\n  json: {\n    importance: Number(parsed.importance) || 1,\n    summary: parsed.summary || '',\n    draft_body: parsed.draft_body || '',\n    threadId: trigger.threadId,\n    messageId: trigger.id,\n    subject: trigger.subject,\n    from: trigger.from\n  }\n}];"
+      },
+      "id": "1a8f3b2e-1111-4a2c-9b3d-000000000004",
+      "name": "Parse Gemini Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.importance}}",
+                    "rightValue": 4,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "High Importance"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.importance}}",
+                    "rightValue": 4,
+                    "operator": {
+                      "type": "number",
+                      "operation": "lt"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "Low Importance"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1a8f3b2e-1111-4a2c-9b3d-000000000005",
+      "name": "Check Importance",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        600,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "=Re: {{$json.subject}}",
+        "emailType": "text",
+        "message": "={{$json.draft_body}}",
+        "options": {
+          "threadId": "={{$json.threadId}}",
+          "sendTo": "={{$json.from}}"
+        }
+      },
+      "id": "1a8f3b2e-1111-4a2c-9b3d-000000000006",
+      "name": "Create Gmail Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        860,
+        -120
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_OAUTH2_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "addLabels",
+        "messageId": "={{$json.messageId}}",
+        "labelIds": [
+          "Review Later"
+        ]
+      },
+      "id": "1a8f3b2e-1111-4a2c-9b3d-000000000007",
+      "name": "Add 'Review Later' Label",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        860,
+        140
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_OAUTH2_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Analyze Email with Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Analyze Email with Gemini",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Email with Gemini": {
+      "main": [
+        [
+          {
+            "node": "Parse Gemini Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Gemini Output": {
+      "main": [
+        [
+          {
+            "node": "Check Importance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Importance": {
+      "main": [
+        [
+          {
+            "node": "Create Gmail Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add 'Review Later' Label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {}
+}
